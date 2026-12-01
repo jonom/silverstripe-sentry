@@ -1,73 +1,64 @@
 # Sentry.io integration for SilverStripe
 
-[![Build Status](https://api.travis-ci.org/phptek/silverstripe-sentry.svg?branch=master)](https://travis-ci.org/phptek/silverstripe-sentry)
+[![CI](https://github.com/phptek/silverstripe-sentry/actions/workflows/ci.yml/badge.svg)](https://github.com/phptek/silverstripe-sentry/actions/workflows/ci.yml)
 [![Scrutinizer Code Quality](https://scrutinizer-ci.com/g/phptek/silverstripe-sentry/badges/quality-score.png?b=master)](https://scrutinizer-ci.com/g/phptek/silverstripe-sentry/?branch=master)
 [![License](https://poser.pugx.org/phptek/sentry/license.svg)](https://github.com/phptek/silverstripe-sentry/blob/master/LICENSE.md)
 
-[Sentry](https://sentry.io) is an error and exception aggregation service. It takes your application's errors, aggregates them alongside configurable context and stores them for later analysis and debugging. 
+[Sentry](https://sentry.io) and [Glitchtip](https://glitchtip.com) are error and exception aggregation services. Systems like these take your application's errors, aggregate them alongside configurable context and store them for triage and analysis.
 
 Imagine this: You see errors and exceptions before your clients do. The error > report > debug > patch > deploy cycle is therefore the most efficient it can possibly be.
 
-This module binds Sentry.io and hosted Sentry installations, to the Monlog error logger in SilverStripe. If you've used systems like 
-[RayGun](https://raygun.com), [Rollbar](https://rollbar.com), [AirBrake](https://airbrake.io/) and [BugSnag](https://www.bugsnag.com/) before, you'll know roughly what to expect.
+This module binds sentry.io, app.glitchtip.com and on-prem hosted Sentry/Glitchtip installations to the Monlog error logger in Silverstripe. If you've used systems like [RayGun](https://raygun.com), [Rollbar](https://rollbar.com), [AirBrake](https://airbrake.io/) and [BugSnag](https://www.bugsnag.com/) before, you'll know roughly what to expect.
 
 ## Requirements
 
-### SilverStripe 4
+ See `composer.json`
 
- * PHP >=7.0
- * SilverStripe ^4.0
-
-### SilverStripe 3
-
- * PHP 5.4+, <=7.4
- * SilverStripe v3.1.0+, < 4.0
-
-## Setup
-
-Add the Composer package as a dependency to your project:
+## Setup:
 
     composer require phptek/sentry
 
-Notes:
+## Notes:
 
-* Versions 2.x and 3.x should work with the same setups, the latter simply uses a newer version of the Sentry PHP SDK, and has a leaner codebase.
-* Version 3.x `SentryClientAdaptor` has been renamed to `SentryAdaptor`, so your existing configuration(s) will have to be updated accordingly.
+* Version 6.x is aimed at Silverstripe 6.
+* Version 5.x is aimed at Silverstripe 5.
+* Versions 2.x, 3.x and 4.x should work with the same Silverstripe v4 setups. v3+ simply use newer versions of the Sentry PHP SDK and have additional bugfixes and features.
+* Version 3.x `SentryClientAdaptor` has been renamed to `SentryAdaptor` and `SentryLogWriter` was renamed to `SentryLogger`, so your existing configuration(s) may need to be updated accordingly.
 
-Configure your application or site with the Sentry DSN:
+Version 6.x uses the official `getsentry/sentry-php` SDK through the `sentry/sdk` Composer package and requires
+SDK major version 4 (`sentry/sdk:^4`). When using a Sentry-compatible service such as GlitchTip, check that
+the server version supports the SDK features you enable.
 
-### SilverStripe 4
+## Config
 
-#### General Config ####
-
-You can set your DSN as a first-class environment variable or via your project's `.env` file:
+You can set your DSN as a first-class environment variable in `.env` or your CI config:
 
     SENTRY_DSN="http://deacdf9dfedb24ccdce1b90017b39dca:deacdf9dfedb24ccdce1b90017b39dca@sentry.mydomain.nz/44"
 
-Or you can set it in YML config, where you gain a little more flexibility and control:
-
-The following will get you errors reported in all environment modes: `dev`, `test` and `live`: 
+You can also set it in your project's YML config:
 
     ---
     Name: my-project-config-sentry
     After:
       - 'sentry-config'
     ---
+
+    # Send errors reported for all environment modes: `dev`, `test` and `live` envs
 
     PhpTek\Sentry\Adaptor\SentryAdaptor:
       opts:
         # Example DSN only. Obviously you'll need to setup your own Sentry "Project"
         dsn: http://deacdf9dfedb24ccdce1b90017b39dca:deacdf9dfedb24ccdce1b90017b39dca@sentry.mydomain.nz/44
 
-#### Conditional Config ####
-
-The following will get you errors reported just in `test` and `live` but not `dev`: 
+### Conditional Config
 
     ---
     Name: my-project-config-sentry
     After:
       - 'sentry-config'
     ---
+
+    # Send errors reported just in `test` and `live`, but not `dev` envs
 
     ---
     Only:
@@ -94,18 +85,11 @@ The following will get you errors reported just in `test` and `live` but not `de
         dsn: null
     ---
 
-#### Proxies ####
+Please review the [usage docs](docs/en/usage.md) for further configuration and customisation options.
 
-Should your app require outgoing traffic to be passed through an proxy, the following config will work:
+Notes:
 
-    # Proxy constants
-      http_proxy:
-        host: '`MY_OUTBOUND_PROXY`'
-        port: '`MY_OUTBOUND_PROXY_PORT`'
-
-Notes: 
-
-* In 3.x you can silence errors from `Injector` where "test" and "live" envs have `http_proxy` set, but "dev" environments don't. Just set `null` as the value. This applies to all YML config where some envs have a setting and others don't. For example:
+* Silence `Injector` errors where `test` and `live` envs have `http_proxy` set but `dev` environments don't: Provide a value of `null`, which applies to all YML config where one env has a setting and another doesn't. For example:
 
 ```
 ...
@@ -121,31 +105,27 @@ Notes:
 ...
 ```
 
-* As per the examples above, ensure your project's Sentry config is set to come *after* the module's own config, thus:
+* As per the examples above, ensure your project's config is set to come *after* the module's own config, thus:
 
     After:
       - 'sentry-config'
 
-#### Log Level ####
+### SilverStripe Framework v3
 
-You can set the minimum log-level you're interested in, using the `log_level` config, the module default is to report anything more severe than a `WARNING`:
-
-```
-PhpTek\Sentry\Handler\SentryHandler:
-  # One of the permitted severities: DEBUG|INFO|WARNING|ERROR|FATAL
-  log_level: ERROR
-```
-
-### SilverStripe 3
+YML Config:
 
     phptek\Sentry\Adaptor\SentryClientAdaptor:
       opts:
         # Example DSN only. Obviously you'll need to setup your own Sentry "Project"
         dsn: http://deacdf9dfedb24ccdce1b90017b39dca:deacdf9dfedb24ccdce1b90017b39dca@sentry.mydomain.nz/44
 
+mysite/_config.php:
+
+    SS_Log::add_writer(\phptek\Sentry\SentryLogWriter::factory(), SS_Log::ERR, '<=');
+
 ## Usage
 
-Sentry is normally setup once in your project's YML config or `_config.php` file. See the above examples and the [usage docs](docs/usage.md) for details and options.
+Sentry is normally setup once in your project's `.env`, YML config or even `_config.php` file. See the above examples and the [usage docs](docs/en/usage.md) for details and options.
 
 ## Support Me
 

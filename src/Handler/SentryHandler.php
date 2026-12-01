@@ -3,18 +3,28 @@
 /**
  * Class: SentryHandler.
  *
- * @author  Russell Michell 2017-2019 <russ@theruss.com>
+ * @author  Russell Michell 2017-2021 <russ@theruss.com>
  * @package phptek/sentry
  */
 
 namespace PhpTek\Sentry\Handler;
 
+use Sentry\Client;
+use Sentry\ClientInterface;
 use Throwable;
 use Monolog\Handler\AbstractProcessingHandler;
-use Monolog\Logger;
+use Monolog\Level;
+use Monolog\LogRecord;
 use Sentry\Severity;
+use Sentry\EventHint;
+use Sentry\Stacktrace;
+use Sentry\SentrySdk;
+use Sentry\State\Hub;
+use Sentry\ClientBuilder;
 use SilverStripe\Core\Config\Configurable;
 use SilverStripe\Core\Injector\Injectable;
+use SilverStripe\Security\Security;
+use SilverStripe\Core\Config\Config;
 use PhpTek\Sentry\Log\SentryLogger;
 use PhpTek\Sentry\Adaptor\SentryAdaptor;
 use PhpTek\Sentry\Adaptor\SentrySeverity;
@@ -30,31 +40,71 @@ class SentryHandler extends AbstractProcessingHandler
         Configurable;
 
     /**
-     * @config
+     * @var int|null
      */
-    private static $log_level = null;
+    private static ?int $log_level = null;
 
-    /** @var SentryAdaptor|null */
+    /**
+     * @var float
+     */
+    private static float $flush_timeout = 2.0;
+
+    /**
+     * Ensures shutdown flush registration happens only once per runtime.
+     *
+     * @var bool
+     */
+    private static bool $shutdown_flush_registered = false;
+
+    /**
+     * @var SentryLogger|null
+     */
+    private $logger = null;
+
+    /**
+     * @var ClientInterface|Client|null
+     */
     private $client = null;
 
     /**
-     * @param  int     $level
-     * @param  boolean $bubble
-     * @param  array   $extras
-     * @return void
+     * @param int|null $level
+     * @param bool $bubble
+     * @param array $config
      */
-    public function __construct(int $level = Logger::WARNING, bool $bubble = true, array $extras = [])
+    public function __construct(?int $level = null, bool $bubble = true, array $config = [])
     {
-        // Returns an instance of {@link SentryLogger}
-        $logger = SentryLogger::factory($extras);
-        $this->client = $logger->getAdaptor();
+        $client = ClientBuilder::create(SentryAdaptor::get_opts() ?: [])->getClient();
+        $level = $level ?: $this->config()->get('log_level');
+        $level = Level::fromName($level ?? Level::Debug->getName());
 
-        // Override minimum log level through configuration
-        if (SentryHandler::config()->log_level) {
-            $level = SentryHandler::config()->log_level;
-        }
+        SentrySdk::setCurrentHub(new Hub($client));
+
+        $config['level'] = $level;
+
+        $this->logger = SentryLogger::factory($client, $config);
+        $this->client = $client;
+
+        self::registerShutdownFlush();
 
         parent::__construct($level, $bubble);
+    }
+
+    /**
+     * Registers a one-time shutdown flush to improve delivery reliability.
+     *
+     * @return void
+     */
+    private static function registerShutdownFlush(): void
+    {
+        if (self::$shutdown_flush_registered) {
+            return;
+        }
+
+        self::$shutdown_flush_registered = true;
+
+        register_shutdown_function(static function (): void {
+            SentryAdaptor::flush((float) Config::inst()->get(static::class, 'flush_timeout'));
+        });
     }
 
     /**
@@ -75,41 +125,81 @@ class SentryHandler extends AbstractProcessingHandler
      *
      * @return void
      */
-    protected function write(array $record) : void
+    protected function write(LogRecord $record): void
     {
-        // TODO $record['stacktrace'] is never actually sent anywhere. As such,
-        // we cannot clean-up the class::methods that we'd like to.
-        $record = array_merge($record, [
-            'timestamp' => $record['datetime']->getTimestamp(),
-            'stacktrace' => SentryLogger::backtrace($record),
+        $recordData = array_merge($record->toArray(), [
+            'timestamp' => $record->datetime->getTimestamp(),
         ]);
+        $isException = self::is_exception_record($recordData);
+        $adaptor = $this->logger->getAdaptor();
 
-        if (
-                isset($record['context']['exception']) &&
-                $record['context']['exception'] instanceof Throwable
-        ) {
-            $this->client->getSDK()->captureException(
-                $record['context']['exception'],
-                $this->client->getContext()
+        // For reasons..this is the only spot where we're able to getCurrentUser()
+        $member = Security::getCurrentUser() ?: null;
+        $adaptor->setContext('user', SentryLogger::user_data($member));
+
+        $scope = $adaptor->getContext(
+            extra: self::build_record_extra($recordData),
+            level: $recordData['level_name'] ?? null
+        );
+
+        // Create a Sentry EventHint and pass an instance of Stacktrace to it.
+        // See SentryAdaptor: We explicitly enable/disable default (Sentry) stacktraces.
+        $eventHint = null;
+
+        if (Config::inst()->get(static::class, 'custom_stacktrace')) {
+            $eventHint = EventHint::fromArray([
+                'stacktrace' => new Stacktrace(SentryLogger::backtrace($recordData)),
+            ]);
+        }
+
+        if ($isException) {
+            $this->client->captureException(
+                $recordData['context']['exception'],
+                $scope,
+                $eventHint
             );
         } else {
-            // Note: We are setting Sentry\Options::setAttachStacktrace(true) in
-            // SentryAdaptor and therefore have no control over cleaning-up the exceptions
-            // it produces
-            $this->client->getSDK()->captureMessage(
-                $record['formatted'],
-                new Severity(SentrySeverity::process_severity($record['level_name'])),
-                $this->client->getContext()
+            $this->client->captureMessage(
+                $recordData['message'],
+                new Severity(SentrySeverity::process_severity($recordData['level_name'])),
+                $scope,
+                $eventHint
             );
         }
     }
 
     /**
-     * @return SentryAdaptor
+     * @param array $recordData
+     * @return bool
      */
-    public function getClient() : SentryAdaptor
+    private static function is_exception_record(array $recordData): bool
     {
-        return $this->client;
+        return isset($recordData['context']['exception'])
+            && $recordData['context']['exception'] instanceof Throwable;
     }
 
+    /**
+     * Build extra payload from Monolog record context and metadata.
+     *
+     * @param array $recordData
+     * @return array
+     */
+    private static function build_record_extra(array $recordData): array
+    {
+        $recordExtra = array_merge(
+            $recordData['extra'] ?? [],
+            $recordData['context'] ?? []
+        );
+
+        unset($recordExtra['exception']);
+
+        $recordExtra['monolog_channel'] = $recordData['channel'] ?? null;
+        $recordExtra['monolog_level_name'] = $recordData['level_name'] ?? null;
+        $recordExtra['monolog_level'] = $recordData['level'] ?? null;
+        $recordExtra['monolog_timestamp'] = $recordData['timestamp'] ?? null;
+
+        return array_filter($recordExtra, static function ($value): bool {
+            return $value !== null;
+        });
+    }
 }

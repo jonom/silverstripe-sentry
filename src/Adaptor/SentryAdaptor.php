@@ -3,21 +3,28 @@
 /**
  * Class: SentryAdaptor.
  *
- * @author  Russell Michell 2017-2019 <russ@theruss.com>
+ * @author  Russell Michell 2017-2021 <russ@theruss.com>
  * @package phptek/sentry
  */
 
 namespace PhpTek\Sentry\Adaptor;
 
-use PhpTek\Sentry\Exception\SentryLogWriterException;
 use Sentry\State\Hub;
-use Sentry\ClientBuilder;
 use Sentry\State\Scope;
-use Sentry\ClientInterface;
 use Sentry\Severity;
-use SilverStripe\Core\Config\Configurable;
+use Sentry\SentrySdk;
+use Sentry\Client;
+use Sentry\Integration\EnvironmentIntegration;
+use Sentry\Integration\FrameContextifierIntegration;
+use Sentry\Integration\ModulesIntegration;
+use Sentry\Integration\RequestIntegration;
+use Sentry\Integration\TransactionIntegration;
 use SilverStripe\Core\Injector\Injector;
+use SilverStripe\Core\Config\Config;
 use SilverStripe\Core\Environment as Env;
+use PhpTek\Sentry\Adaptor\SentrySeverity;
+use PhpTek\Sentry\Helper\SentryHelper;
+use PhpTek\Sentry\Handler\SentryLogsHandler;
 
 /**
  * The SentryAdaptor provides a functionality bridge between the getsentry/sentry
@@ -25,38 +32,26 @@ use SilverStripe\Core\Environment as Env;
  */
 class SentryAdaptor
 {
-    use Configurable;
-
     /**
-     * @var ClientInterface
-     */
-    protected $sentry;
-
-    /**
-     * Internal storage for context. Used only in the case of non-exception
-     * data sent to Sentry.
+     * Internal storage for context. Used only when non-exception
+     * data is sent to Sentry instance.
      *
      * @var array
      */
-    protected $context = [];
+    protected array $context = [
+        'env' => '',
+        'tags' => [],
+        'extra' => [],
+        'user' => [],
+    ];
 
     /**
+     * @param  Client $client
      * @return void
      */
-    public function __construct()
+    public function __construct(Client $client)
     {
-        $client = ClientBuilder::create($this->getOpts() ?: [])->getClient();
-        Hub::getCurrent()->bindClient($client);
-
-        $this->sentry = $client;
-    }
-
-    /**
-     * @return ClientInterface
-     */
-    public function getSDK() : ClientInterface
-    {
-        return $this->sentry;
+        SentrySdk::setCurrentHub(new Hub($client));
     }
 
     /**
@@ -65,13 +60,15 @@ class SentryAdaptor
      *
      * @param  string $field
      * @param  mixed  $data
-     * @return void
-     * @throws SentryLogWriterException
+     * @return mixed null|void
      */
-    public function setContext(string $field, $data) : void
+    public function setContext(string $field, $data): SentryAdaptor
     {
-        $options = Hub::getCurrent()->getClient()->getOptions();
-        $options->setAttachStacktrace(true);
+        $hub = SentrySdk::getCurrentHub();
+        $options = $hub->getClient()->getOptions();
+
+        // Use Sentry's own default stacktrace. This was the default prior to v4
+        $options->setAttachStacktrace((bool) !Config::inst()->get(static::class, 'custom_stacktrace'));
 
         switch ($field) {
             case 'env':
@@ -79,36 +76,39 @@ class SentryAdaptor
                 $this->context['env'] = $data;
                 break;
             case 'tags':
-                Hub::getCurrent()->configureScope(function (Scope $scope) use($data) : void {
+                $hub->configureScope(function (Scope $scope) use ($data): void {
                     foreach ($data as $tagName => $tagData) {
+                        $tagName = SentryHelper::normalise_tag_name($tagName);
                         $scope->setTag($tagName, $tagData);
                         $this->context['tags'][$tagName] = $tagData;
                     }
                 });
                 break;
             case 'user':
-                Hub::getCurrent()->configureScope(function (Scope $scope) use($data) : void {
-                    $scope->setUser($data, true);
+                $hub->configureScope(function (Scope $scope) use ($data): void {
+                    $scope->setUser($data);
                     $this->context['user'] = $data;
                 });
                 break;
             case 'extra':
-                Hub::getCurrent()->configureScope(function (Scope $scope) use($data) : void {
+                $hub->configureScope(function (Scope $scope) use ($data): void {
                     foreach ($data as $extraKey => $extraData) {
+                        $extraKey = SentryHelper::normalise_extras_name($extraKey);
                         $scope->setExtra($extraKey, $extraData);
                         $this->context['extra'][$extraKey] = $extraData;
                     }
                 });
                 break;
             case 'level':
-                Hub::getCurrent()->configureScope(function (Scope $scope) use($data) : void {
-                    $scope->setLevel(new Severity(SentrySeverity::process_severity($level = $data)));
+                $hub->configureScope(function (Scope $scope) use ($data): void {
+                    $scope->setLevel(new Severity(SentrySeverity::process_severity($data)));
                 });
                 break;
             default:
-                $msg = sprintf('Unknown field "%s" passed to %s().', $field, __FUNCTION__);
-                throw new SentryLogWriterException($msg);
+                break;
         }
+
+        return $this;
     }
 
     /**
@@ -119,33 +119,48 @@ class SentryAdaptor
      * captureMessage(). One would expect this to be set by default, as it is for
      * $record data sent to Sentry via captureException(), but it isn't.
      *
+     * @param array|null $user
+     * @param array $tags
+     * @param array $extra
+     * @param string|null $level
      * @return Scope
      */
-    public function getContext() : Scope
+    public function getContext(?array $user = null, array $tags = [], array $extra = [], ?string $level = null): Scope
     {
         $scope = new Scope();
 
-        $scope->setUser($this->context['user']);
+        $userData = $user ?? $this->context['user'];
+        $tagsData = array_merge($this->context['tags'] ?? [], $tags);
+        $extraData = array_merge($this->context['extra'] ?? [], $extra);
 
-        foreach ($this->context['tags'] as $tagKey => $tagData) {
+        if (!empty($userData)) {
+            $scope->setUser($userData);
+        }
+
+        foreach ($tagsData as $tagKey => $tagData) {
+            $tagKey = SentryHelper::normalise_tag_name($tagKey);
             $scope->setTag($tagKey, $tagData);
         }
 
-        foreach ($this->context['extra'] as $extraKey => $extraData) {
-            $scope->setExtra($extraKey, $extraData);
+        foreach ($extraData as $extraKey => $extraValue) {
+            $extraKey = SentryHelper::normalise_extras_name($extraKey);
+            $scope->setExtra($extraKey, $extraValue);
+        }
+
+        if ($level !== null) {
+            $scope->setLevel(new Severity(SentrySeverity::process_severity($level)));
         }
 
         return $scope;
     }
 
     /**
-     * Get various userland options to pass to Raven. Includes detecting and setting
+     * Get various userland options to pass to Sentry. Includes detecting and setting
      * proxy options too.
      *
-     * @param  string $opt
-     * @return mixed  string|array|null depending on whether $opts is passed.
+     * @return array
      */
-    protected function getOpts(string $opt = '')
+    public static function get_opts(): array
     {
         $opts = [];
 
@@ -154,11 +169,25 @@ class SentryAdaptor
             $opts['dsn'] = $dsn;
         }
 
-        // Env vars take precedence over YML config in array_merge()
-        $opts = Injector::inst()
-            ->convertServiceProperty(array_merge($this->config()->get('opts') ?? [], $opts));
+        if ($release = Env::getEnv('SENTRY_RELEASE_TAG')) {
+            $opts['release'] = $release;
+        }
 
-        // Deal with proxy settings. Raven_Client permits host:port format but SilverStripe's
+        // Env vars take precedence over YML config in array_merge()
+        $optsConfig = Config::inst()->get(static::class, 'opts') ?? [];
+
+        $opts = Injector::inst()
+            ->convertServiceProperty(array_merge($optsConfig, $opts));
+
+        $opts = self::apply_default_integrations($opts);
+
+        if (!array_key_exists('enable_logs', $opts)
+            && Config::inst()->get(SentryLogsHandler::class, 'enabled')
+        ) {
+            $opts['enable_logs'] = true;
+        }
+
+        // Deal with proxy settings. Sentry permits host:port format but SilverStripe's
         // YML config only permits single backtick-enclosed env/consts per config
         if (!empty($opts['http_proxy'])) {
             if (!empty($opts['http_proxy']['host']) && !empty($opts['http_proxy']['port'])) {
@@ -170,14 +199,52 @@ class SentryAdaptor
             }
         }
 
-        if ($opt && !empty($opts[$opt])) {
-            // Return one
-            return $opts[$opt];
-        } elseif (!$opt) {
-            // Return all
-            return $opts;
+        return $opts;
+    }
+
+    /**
+     * Applies a conservative default integration set to avoid duplicate listener
+     * behaviour when no explicit integration configuration is supplied.
+     *
+     * @param array $opts
+     * @return array
+     */
+    public static function apply_default_integrations(array $opts): array
+    {
+        // Ref #65: Avoid duplicate exception/error listener execution by
+        // explicitly controlling integrations unless users override them.
+        if (!array_key_exists('default_integrations', $opts) && !array_key_exists('integrations', $opts)) {
+            $opts['default_integrations'] = false;
+            $opts['integrations'] = [
+                new EnvironmentIntegration(),
+                new FrameContextifierIntegration(),
+                new ModulesIntegration(),
+                new RequestIntegration(),
+                new TransactionIntegration(),
+            ];
         }
 
-        return null;
+        return $opts;
+    }
+
+    /**
+     * Flushes any buffered Sentry payloads.
+     *
+     * @param float $timeout
+     * @return void
+     */
+    public static function flush(float $timeout = 2.0): void
+    {
+        if (function_exists('Sentry\\flush')) {
+            \Sentry\flush($timeout);
+
+            return;
+        }
+
+        $client = SentrySdk::getCurrentHub()->getClient();
+
+        if ($client && method_exists($client, 'flush')) {
+            $client->flush();
+        }
     }
 }
