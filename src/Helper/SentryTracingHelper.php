@@ -3,7 +3,7 @@
 /**
  * Class: SentryTracingHelper.
  *
- * @author Codex 2026
+ * @author  Russell Michell 2017-2024 <russ@theruss.com>
  * @package phptek/sentry
  */
 
