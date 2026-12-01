@@ -130,7 +130,7 @@ class SentryHandler extends AbstractProcessingHandler
         $recordData = array_merge($record->toArray(), [
             'timestamp' => $record->datetime->getTimestamp(),
         ]);
-        $isException = self::isExceptionRecord($recordData);
+        $isException = self::is_exception_record($recordData);
         $adaptor = $this->logger->getAdaptor();
 
         // For reasons..this is the only spot where we're able to getCurrentUser()
@@ -138,7 +138,7 @@ class SentryHandler extends AbstractProcessingHandler
         $adaptor->setContext('user', SentryLogger::user_data($member));
 
         $scope = $adaptor->getContext(
-            extra: self::buildRecordExtra($recordData),
+            extra: self::build_record_extra($recordData),
             level: $recordData['level_name'] ?? null
         );
 
@@ -172,7 +172,7 @@ class SentryHandler extends AbstractProcessingHandler
      * @param array $recordData
      * @return bool
      */
-    private static function isExceptionRecord(array $recordData): bool
+    private static function is_exception_record(array $recordData): bool
     {
         return isset($recordData['context']['exception'])
             && $recordData['context']['exception'] instanceof Throwable;
@@ -184,7 +184,7 @@ class SentryHandler extends AbstractProcessingHandler
      * @param array $recordData
      * @return array
      */
-    private static function buildRecordExtra(array $recordData): array
+    private static function build_record_extra(array $recordData): array
     {
         $recordExtra = array_merge(
             $recordData['extra'] ?? [],

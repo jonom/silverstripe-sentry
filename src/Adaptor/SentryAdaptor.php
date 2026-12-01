@@ -24,6 +24,7 @@ use SilverStripe\Core\Config\Config;
 use SilverStripe\Core\Environment as Env;
 use PhpTek\Sentry\Adaptor\SentrySeverity;
 use PhpTek\Sentry\Helper\SentryHelper;
+use PhpTek\Sentry\Handler\SentryLogsHandler;
 
 /**
  * The SentryAdaptor provides a functionality bridge between the getsentry/sentry
@@ -178,10 +179,10 @@ class SentryAdaptor
         $opts = Injector::inst()
             ->convertServiceProperty(array_merge($optsConfig, $opts));
 
-        $opts = self::applyDefaultIntegrations($opts);
+        $opts = self::apply_default_integrations($opts);
 
         if (!array_key_exists('enable_logs', $opts)
-            && Config::inst()->get('PhpTek\\Sentry\\Handler\\SentryLogsHandler', 'enabled')
+            && Config::inst()->get(SentryLogsHandler::class, 'enabled')
         ) {
             $opts['enable_logs'] = true;
         }
@@ -208,9 +209,8 @@ class SentryAdaptor
      * @param array $opts
      * @return array
      */
-    public static function applyDefaultIntegrations(array $opts): array
+    public static function apply_default_integrations(array $opts): array
     {
-
         // Ref #65: Avoid duplicate exception/error listener execution by
         // explicitly controlling integrations unless users override them.
         if (!array_key_exists('default_integrations', $opts) && !array_key_exists('integrations', $opts)) {

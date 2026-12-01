@@ -3,7 +3,7 @@
 /**
  * Class: SentryTracingHelper.
  *
- * @author  Russell Michell 2017-2024 <russ@theruss.com>
+ * @author Codex 2026
  * @package phptek/sentry
  */
 
@@ -30,7 +30,7 @@ class SentryTracingHelper
      * @param string $op
      * @return mixed
      */
-    public static function withTransaction(string $name, callable $callback, string $op = 'app.request')
+    public static function with_transaction(string $name, callable $callback, string $op = 'app.request')
     {
         $hub = SentrySdk::getCurrentHub();
         $context = (new TransactionContext())
@@ -42,7 +42,7 @@ class SentryTracingHelper
         $hub->setSpan($transaction);
 
         try {
-            $result = self::invokeCallback($callback, $transaction);
+            $result = self::invoke_callback($callback, $transaction);
             $transaction->setStatus(SpanStatus::ok());
 
             return $result;
@@ -62,7 +62,7 @@ class SentryTracingHelper
      * @param mixed $transaction
      * @return mixed
      */
-    private static function invokeCallback(callable $callback, $transaction)
+    private static function invoke_callback(callable $callback, $transaction)
     {
         try {
             if (is_array($callback)) {

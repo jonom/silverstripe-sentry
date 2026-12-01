@@ -3,7 +3,7 @@
 /**
  * Class: SentryLogsHandler.
  *
- * @author  Russell Michell 2017-2024 <russ@theruss.com>
+ * @author Codex 2026
  * @package phptek/sentry
  */
 

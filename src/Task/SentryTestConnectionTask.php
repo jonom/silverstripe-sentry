@@ -47,7 +47,7 @@ class SentryTestConnectionTask extends BuildTask
         $logger = Injector::inst()->createWithArgs(LoggerInterface::class, ['error-log'])
             ->pushHandler(SentryHandler::create());
 
-        SentryTracingHelper::withTransaction('sentry.test-connection', function () use ($logger, $output): void {
+        SentryTracingHelper::with_transaction('sentry.test-connection', function () use ($logger, $output): void {
             foreach (Level::NAMES as $name) {
                 $func = strtolower($name);
                 $logger->$func(sprintf('Testing Severity Level: %s', $name));

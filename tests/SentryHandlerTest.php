@@ -14,7 +14,7 @@ class SentryHandlerTest extends TestCase
 {
     public function testIsExceptionRecord(): void
     {
-        $method = new ReflectionMethod(SentryHandler::class, 'isExceptionRecord');
+        $method = new ReflectionMethod(SentryHandler::class, 'is_exception_record');
         $method->setAccessible(true);
 
         $this->assertTrue($method->invoke(null, [
@@ -32,7 +32,7 @@ class SentryHandlerTest extends TestCase
 
     public function testBuildRecordExtraMergesAndSanitisesExceptionData(): void
     {
-        $method = new ReflectionMethod(SentryHandler::class, 'buildRecordExtra');
+        $method = new ReflectionMethod(SentryHandler::class, 'build_record_extra');
         $method->setAccessible(true);
 
         $exception = new Exception('nope');

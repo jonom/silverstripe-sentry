@@ -17,7 +17,7 @@ class SentryAdaptorTest extends TestCase
 {
     public function testApplyDefaultIntegrationsWhenUnset(): void
     {
-        $opts = SentryAdaptor::applyDefaultIntegrations([]);
+        $opts = SentryAdaptor::apply_default_integrations([]);
 
         $this->assertArrayHasKey('default_integrations', $opts);
         $this->assertFalse($opts['default_integrations']);
@@ -34,7 +34,7 @@ class SentryAdaptorTest extends TestCase
     {
         $customIntegrations = ['custom'];
 
-        $opts = SentryAdaptor::applyDefaultIntegrations([
+        $opts = SentryAdaptor::apply_default_integrations([
             'integrations' => $customIntegrations,
         ]);
 
@@ -44,7 +44,7 @@ class SentryAdaptorTest extends TestCase
 
     public function testDoesNotOverrideExplicitDefaultIntegrationsFlag(): void
     {
-        $opts = SentryAdaptor::applyDefaultIntegrations([
+        $opts = SentryAdaptor::apply_default_integrations([
             'default_integrations' => true,
         ]);
 
